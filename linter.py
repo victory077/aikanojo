@@ -21,6 +21,10 @@ def format_for_discord(text: str) -> str:
     # 禁止パターンを削除
     for pattern in rules.get("forbidden_patterns", []):
         text = text.replace(pattern, "```")
+
+    # AI特有の前置きを削除（空になった行は後で整理）
+    for pattern in rules.get("voice_forbidden", []):
+        text = text.replace(pattern, "")
     
     # 置換ルールを適用
     for rule in rules.get("replacements", []):

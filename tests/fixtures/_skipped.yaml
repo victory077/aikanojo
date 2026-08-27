@@ -1,0 +1,4 @@
+id: skipped
+name: "読まれない"
+base_prompt: |
+  アンダースコア始まりは登録しない

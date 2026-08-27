@@ -1,17 +1,19 @@
 import discord
+from discord import app_commands
 from discord.ext import commands
 from openai import OpenAI
 from dotenv import load_dotenv
 import os
-import yaml
 import json
 import re
-from pathlib import Path
 from datetime import datetime
+from typing import Optional
 
 from affinity import AffinityManager, get_affinity_level
 from memory import MemoryManager, build_memory_update_prompt
 from linter import format_for_discord
+from character import Character, CharacterRegistry, build_system_prompt
+from prefs import PrefsManager
 
 # 設定読み込み
 load_dotenv()
@@ -21,21 +23,12 @@ LM_STUDIO_BASE_URL = os.getenv('LM_STUDIO_BASE_URL')
 MODEL_IDENTIFIER = os.getenv('MODEL_IDENTIFIER')
 NOTIFY_CHANNEL_ID = os.getenv('NOTIFY_CHANNEL_ID')  # 通知チャンネルID
 
-# キャラクター設定を読み込む
-CHARACTER_FILE = Path(__file__).parent / "character.yaml"
-with open(CHARACTER_FILE, "r", encoding="utf-8") as f:
-    character = yaml.safe_load(f)
+registry = CharacterRegistry()
+default_character = registry.default()
 
-# 好感度マネージャーの初期化
-affinity_config = character.get("affinity_config", {})
-affinity_manager = AffinityManager(
-    initial_affinity=affinity_config.get("initial", 20),
-    max_affinity=affinity_config.get("max", 100),
-    min_affinity=affinity_config.get("min", 0)
-)
-
-# メモリマネージャーの初期化
-memory_manager = MemoryManager()
+affinity_manager = AffinityManager(default_character_id=default_character.id)
+memory_manager = MemoryManager(default_character_id=default_character.id)
+prefs_manager = PrefsManager(default_character_id=default_character.id)
 
 # Discord Bot設定
 intents = discord.Intents.default()
@@ -46,23 +39,25 @@ bot = commands.Bot(command_prefix='!', intents=intents)
 client = OpenAI(base_url=LM_STUDIO_BASE_URL, api_key=LM_STUDIO_API_KEY)
 
 
-def build_system_prompt(user_id: str) -> str:
-    """ユーザーの好感度と記憶に応じたシステムプロンプトを構築する"""
-    affinity = affinity_manager.get_affinity(user_id)
-    level_name, level_prompt = get_affinity_level(affinity, character.get("affinity_levels", {}))
-    memory = memory_manager.get_memory(user_id)
-    
-    base_prompt = character.get("base_prompt", "あなたはAIアシスタントです。")
-    
-    prompt = f"""{base_prompt}
+def character_for(user_id: str) -> Character:
+    """ユーザーが選択中の推し。削除済みならデフォルトに戻す"""
+    requested = prefs_manager.get_character_id(user_id)
+    return registry.get_or_default(requested)
 
-【好感度: {affinity}/100 - {level_name}】
-{level_prompt}"""
-    
-    if memory:
-        prompt += f"\n\n【この人の記憶】\n{memory}"
-    
-    return prompt
+
+def build_user_system_prompt(user_id: str) -> tuple[Character, str]:
+    """ユーザーの推し・好感度・記憶からシステムプロンプトを構築する"""
+    character = character_for(user_id)
+    cfg = character.affinity_config
+    affinity = affinity_manager.get_affinity(
+        user_id,
+        character.id,
+        initial=cfg.get("initial", 20),
+    )
+    level_name, level_prompt = get_affinity_level(affinity, character.affinity_levels)
+    memory = memory_manager.get_memory(user_id, character.id)
+    prompt = build_system_prompt(character, affinity, level_name, level_prompt, memory)
+    return character, prompt
 
 
 def analyze_message_sentiment(user_message: str) -> int:
@@ -93,60 +88,35 @@ JSONフォーマットで回答: {"score": 数値, "reason": "理由"}"""},
             ],
             temperature=0.3,
         )
-        
+
         result_text = response.choices[0].message.content
-        # JSONを抽出
         json_match = re.search(r'\{[^}]+\}', result_text)
         if json_match:
             result = json.loads(json_match.group())
             score = int(result.get("score", 1))
-            # -5から+5の範囲に制限
             return max(-5, min(5, score))
     except Exception as e:
         print(f"Sentiment analysis error: {e}")
-    
+
     return 1  # デフォルトは+1
 
 
 def get_time_greeting(is_startup: bool = True) -> str:
-    """時間帯に応じた挨拶を生成"""
+    """時間帯に応じた挨拶を生成（デフォルトキャラの YAML から）"""
     hour = datetime.now().hour
-    
-    if is_startup:  # 起動時
-        if 5 <= hour < 10:
-            return "おはよう！プロデューサーくん！今日も一緒にがんばろうね✨"
-        elif 10 <= hour < 12:
-            return "やっと起きたの…？もう、午前中だよ！プロデューサーくん！"
-        elif 12 <= hour < 14:
-            return "おはようプロデューサーくん！お昼ご飯はもう食べた？"
-        elif 14 <= hour < 17:
-            return "こんにちはプロデューサーくん！午後も一緒にがんばろうね"
-        elif 17 <= hour < 21:
-            return "こんばんは！プロデューサーくん、今日もお疲れ様！"
-        elif 21 <= hour < 24:
-            return "こんな時間から？…まぁ、会えて嬉しいけどね。プロデューサーくん！"
-        else:  # 0-4時
-            return "こんな深夜に…？無理しちゃダメだよ、プロデューサーくん。"
-    else:  # 停止時
-        if 5 <= hour < 12:
-            return "じゃあね！今日も一日がんばってね、プロデューサーくん！"
-        elif 12 <= hour < 17:
-            return "いってらっしゃい！また後で会おうね、プロデューサーくん！"
-        elif 17 <= hour < 21:
-            return "お疲れ様！ゆっくり休んでね、プロデューサーくん！"
-        elif 21 <= hour < 24:
-            return "おやすみ…プロデューサーくんもゆっくり休んでね🌙"
-        else:  # 0-4時
-            return "こんな時間まで…お疲れ様。ちゃんと寝るんだよ！プロデューサーくん。"
+    text = registry.default().greeting(is_startup, hour)
+    if text:
+        return text
+    return "やっほー" if is_startup else "またね"
 
 
 @bot.event
 async def on_ready():
     print(f'Logged in as {bot.user}')
-    print(f'Character: {character.get("name", "Unknown")} ({character.get("personality", "")})')
+    print(f'Characters: {", ".join(f"{c.name} ({c.id})" for c in registry.all())}')
+    print(f'Default: {registry.default().name} ({registry.default().id})')
     await bot.tree.sync()
-    
-    # 起動メッセージを送信
+
     if NOTIFY_CHANNEL_ID:
         try:
             channel = bot.get_channel(int(NOTIFY_CHANNEL_ID))
@@ -156,60 +126,59 @@ async def on_ready():
             print(f"Failed to send startup message: {e}")
 
 
-@bot.tree.command(name="ask", description="AIに話しかける")
+@bot.tree.command(name="ask", description="推しに話しかける")
 async def ask(interaction: discord.Interaction, message: str):
     await interaction.response.defer()
-    
+
     user_id = str(interaction.user.id)
-    
+
     try:
-        # メッセージの感情を分析して好感度変動値を決定
         affinity_change = analyze_message_sentiment(message)
-        
-        # 好感度を更新（返信の前に更新して、反応に反映させる）
-        old_affinity = affinity_manager.get_affinity(user_id)
-        new_affinity = affinity_manager.add_affinity(user_id, affinity_change)
-        
-        # システムプロンプトを構築
-        system_prompt = build_system_prompt(user_id)
-        
-        # 好感度変動をプロンプトに追加
+        character = character_for(user_id)
+        cfg = character.affinity_config
+
+        affinity_manager.add_affinity(
+            user_id,
+            affinity_change,
+            character_id=character.id,
+            initial=cfg.get("initial", 20),
+            min_affinity=cfg.get("min", 0),
+            max_affinity=cfg.get("max", 100),
+        )
+
+        _, system_prompt = build_user_system_prompt(user_id)
+
         if affinity_change < 0:
-            mood_hint = f"\n\n【注意: ユーザーの発言は少し失礼でした。好感度が{affinity_change}下がりました。少し傷ついた様子で返答してください】"
+            mood_hint = f"\n\n【注意: ユーザーの発言は少し失礼でした。好感度が{affinity_change}下がりました。少し傷ついた様子で返答してください。謝りすぎないでください】"
         elif affinity_change >= 3:
-            mood_hint = f"\n\n【注意: ユーザーの発言はとても優しかったです。好感度が+{affinity_change}上がりました。嬉しそうに返答してください】"
+            mood_hint = f"\n\n【注意: ユーザーの発言はとても優しかったです。好感度が+{affinity_change}上がりました。嬉しそうに返答してください。はしゃぎすぎず、寿司や方言を無理に出さないでください】"
         else:
             mood_hint = ""
-        
-        # LLMに問い合わせ
+
         response = client.chat.completions.create(
             model=MODEL_IDENTIFIER,
             messages=[
                 {"role": "system", "content": system_prompt + mood_hint},
                 {"role": "user", "content": message}
             ],
-            temperature=0.7,
+            temperature=character.temperature,
         )
         reply = response.choices[0].message.content
-        
-        # Discord向けに出力を整形
+
         reply = format_for_discord(reply)
-        
-        # Discord 2000文字制限に対応（分割送信）
+
         if len(reply) <= 2000:
             await interaction.followup.send(reply)
         else:
-            # 2000文字ごとに分割
             chunks = [reply[i:i+1990] for i in range(0, len(reply), 1990)]
             for i, chunk in enumerate(chunks):
                 if i == 0:
                     await interaction.followup.send(chunk)
                 else:
                     await interaction.channel.send(chunk)
-        
-        # 記憶を更新（バックグラウンドで）
+
         try:
-            old_memory = memory_manager.get_memory(user_id)
+            old_memory = memory_manager.get_memory(user_id, character.id)
             memory_prompt = build_memory_update_prompt(old_memory, message, reply)
             memory_response = client.chat.completions.create(
                 model=MODEL_IDENTIFIER,
@@ -218,10 +187,10 @@ async def ask(interaction: discord.Interaction, message: str):
                 max_tokens=500,
             )
             new_memory = memory_response.choices[0].message.content.strip()
-            memory_manager.update_memory(user_id, new_memory)
+            memory_manager.update_memory(user_id, new_memory, character.id)
         except Exception:
-            pass  # 記憶更新失敗は無視
-        
+            pass
+
     except Exception as e:
         await interaction.followup.send(f"エラーが発生しました: {str(e)}")
 
@@ -229,33 +198,98 @@ async def ask(interaction: discord.Interaction, message: str):
 @bot.tree.command(name="affinity", description="自分の好感度を確認する")
 async def check_affinity(interaction: discord.Interaction):
     user_id = str(interaction.user.id)
-    stats = affinity_manager.get_stats(user_id)
+    character = character_for(user_id)
+    cfg = character.affinity_config
+    stats = affinity_manager.get_stats(user_id, character.id, initial=cfg.get("initial", 20))
     affinity = stats.get("affinity", 0)
     message_count = stats.get("message_count", 0)
-    
-    level_name, _ = get_affinity_level(affinity, character.get("affinity_levels", {}))
-    
+
+    level_name, _ = get_affinity_level(affinity, character.affinity_levels)
+
     embed = discord.Embed(
-        title=f"💕 {character.get('name', 'AI')}との関係",
+        title=f"💕 {character.name}との関係",
         color=discord.Color.pink()
     )
     embed.add_field(name="好感度", value=f"{affinity}/100", inline=True)
     embed.add_field(name="状態", value=level_name, inline=True)
     embed.add_field(name="会話回数", value=f"{message_count}回", inline=True)
-    
+    embed.set_footer(text=f"推し: {character.name} ({character.id})")
+
     await interaction.response.send_message(embed=embed)
+
+
+async def character_autocomplete(
+    interaction: discord.Interaction,
+    current: str,
+) -> list[app_commands.Choice[str]]:
+    current_lower = current.lower()
+    choices: list[app_commands.Choice[str]] = []
+    for char in registry.all():
+        haystack = f"{char.id} {char.name} {char.nickname}".lower()
+        if current_lower in haystack:
+            label = f"{char.name} ({char.id})"
+            choices.append(app_commands.Choice(name=label[:100], value=char.id))
+    return choices[:25]
+
+
+@bot.tree.command(name="character", description="推しキャラを確認・切り替える")
+@app_commands.describe(name="切り替えたいキャラのID（省略すると一覧）")
+@app_commands.autocomplete(name=character_autocomplete)
+async def character_cmd(interaction: discord.Interaction, name: Optional[str] = None):
+    user_id = str(interaction.user.id)
+    current = character_for(user_id)
+
+    if name is None:
+        lines = []
+        for char in registry.all():
+            mark = " ← いまの推し" if char.id == current.id else ""
+            desc = char.personality or char.description
+            extra = f" — {desc}" if desc else ""
+            lines.append(f"• **{char.name}** (`{char.id}`){extra}{mark}")
+
+        embed = discord.Embed(
+            title="推し一覧",
+            description="\n".join(lines) if lines else "キャラがありません",
+            color=discord.Color.purple(),
+        )
+        embed.add_field(
+            name="切り替え",
+            value="`/character name:<id>`",
+            inline=False,
+        )
+        embed.add_field(
+            name="新しい推しを追加",
+            value="`characters/_template.yaml` をコピーして `characters/<id>.yaml` を作り、BOTを再起動",
+            inline=False,
+        )
+        await interaction.response.send_message(embed=embed)
+        return
+
+    requested = name.strip()
+    if not registry.exists(requested):
+        known = ", ".join(f"`{c.id}`" for c in registry.all())
+        await interaction.response.send_message(
+            f"`{requested}` は見つかりませんでした。登録中: {known}",
+            ephemeral=True,
+        )
+        return
+
+    selected = registry.get(requested)
+    prefs_manager.set_character_id(user_id, selected.id)
+    await interaction.response.send_message(
+        f"推しを **{selected.name}** (`{selected.id}`) に切り替えたよ。\n"
+        f"好感度と記憶はこの子専用で残るから、また戻ってこられるよ。"
+    )
 
 
 @bot.tree.command(name="shutdown", description="BOTを停止する（管理者のみ）")
 async def shutdown_bot(interaction: discord.Interaction):
-    # 管理者チェック（サーバー管理者のみ実行可能）
     if not interaction.user.guild_permissions.administrator:
         await interaction.response.send_message("❌ このコマンドは管理者のみ使用できます", ephemeral=True)
         return
-    
+
     await interaction.response.send_message("シャットダウンします...", ephemeral=True)
-    
-    # おやすみメッセージを送信
+
     if NOTIFY_CHANNEL_ID:
         try:
             channel = bot.get_channel(int(NOTIFY_CHANNEL_ID))
@@ -263,7 +297,7 @@ async def shutdown_bot(interaction: discord.Interaction):
                 await channel.send(get_time_greeting(is_startup=False))
         except Exception:
             pass
-    
+
     await bot.close()
 
 
@@ -282,17 +316,17 @@ def run_bot():
     """BOTを実行（graceful shutdown対応）"""
     import signal
     import asyncio
-    
+
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
-    
+
     async def shutdown():
         await send_shutdown_message()
         await bot.close()
-    
+
     def signal_handler():
         loop.create_task(shutdown())
-    
+
     try:
         loop.run_until_complete(bot.start(DISCORD_BOT_TOKEN))
     except KeyboardInterrupt:
