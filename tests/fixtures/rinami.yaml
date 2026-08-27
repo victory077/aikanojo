@@ -1,0 +1,5 @@
+id: rinami
+default: true
+name: "姫崎 莉波"
+base_prompt: |
+  テスト用莉波

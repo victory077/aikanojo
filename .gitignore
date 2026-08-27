@@ -11,3 +11,6 @@ wheels/
 
 # Environment variables
 .env
+
+# Per-user runtime state
+user_prefs.json

@@ -20,6 +20,15 @@ forbidden_patterns:
   - "```markdown"
   - "```md"
 
+# AI特有の前置き（キャラ崩れしやすいので削る）
+voice_forbidden:
+  - "申し訳ありませんが"
+  - "申し訳ございません"
+  - "ご質問いただきありがとうございます"
+  - "お手伝いできず"
+  - "As an AI"
+  - "I'm sorry, but"
+
 # コードブロック対象キーワード
 code_keywords:
   - "="
