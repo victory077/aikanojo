@@ -66,9 +66,9 @@ affinity_manager = AffinityManager(
 )
 memory_manager = MemoryManager(default_character_id=default_character.id)
 llm = LLMClient(
-    base_url=LLM_BASE_URL,
-    api_key=LLM_API_KEY,
-    model=MODEL_IDENTIFIER,
+    base_url=LLM_BASE_URL or "http://localhost:1234/v1",
+    api_key=LLM_API_KEY or "lm-studio",
+    model=MODEL_IDENTIFIER or "local-model",
 )
 
 # Discord Bot設定
