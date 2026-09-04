@@ -97,6 +97,25 @@ class TestAffinityManager:
         am2 = affinity.AffinityManager()
         assert am2.get_affinity("user1") == 50  # 20 + 30
 
+    def test_migrates_legacy_and_isolates_characters(self, temp_dir):
+        """旧形式をデフォルトキャラへ移し、キャラ間は独立"""
+        import yaml
+        from affinity import AffinityManager
+
+        path = temp_dir / "legacy.yaml"
+        path.write_text(
+            yaml.dump({"u1": {"affinity": 48, "message_count": 26}}, allow_unicode=True),
+            encoding="utf-8",
+        )
+        manager = AffinityManager(file_path=path, default_character_id="rinami")
+        assert manager.get_affinity("u1", "rinami") == 48
+        manager.add_affinity("u1", 2, character_id="kana", initial=20)
+        assert manager.get_affinity("u1", "rinami") == 48
+        assert manager.get_affinity("u1", "kana") == 22
+        saved = yaml.safe_load(path.read_text(encoding="utf-8"))
+        assert saved["u1"]["rinami"]["affinity"] == 48
+        assert saved["u1"]["kana"]["affinity"] == 22
+
 
 class TestGetAffinityLevel:
     """get_affinity_level関数のテスト"""

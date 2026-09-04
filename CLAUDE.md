@@ -65,15 +65,17 @@
 | `memory/chroma_store.py` | ChromaDBベクトル記憶（`ChromaMemoryStore`） |
 | `memory/crag_evaluator.py` | 検索結果の妥当性評価（CRAG） |
 | `memory/manager.py` | YAML + ChromaDB + CRAG統合（`MemoryManager`） |
-| `affinity.py` | 好感度管理（`AffinityManager`） |
+| `affinity.py` | 好感度管理（`AffinityManager`、キャラ別に分離） |
 | `linter.py` | LLM出力のDiscord向け整形 |
 | `character_prompt.py` | キャラYAML生成プロンプト |
+| `character_profile.py` | キャラYAML読み込みとユーザーごとの推し選択 |
 
 ### データフロー
 
 ```text
-/ask → 感情分析 → 好感度更新
-  → 記憶検索（YAML + ChromaDB + CRAG評価）
+/switch で推しを選択
+/ask → 感情分析 → 選択中キャラの好感度更新
+  → 記憶検索（そのキャラの YAML + ChromaDB + CRAG評価）
   → プロンプト構築（断定形 + voice_examples）
   → LLM呼び出し → <thought>タグ除去 → linter整形
   → Discord送信 → ChromaDB保存 → YAML記憶更新
@@ -128,8 +130,8 @@
 
 - 語尾の不安定さ（ロールプレイが不自然になることがある）
 - 記憶の反映が不十分（記憶を無視した回答をすることがある）
-- キャラクター追加機能（yaml増加 + 選択機構）
+- `/change` のWeb検索連携（ローカルLLMでは正確なキャラ情報が取れない場合がある）
 
 ## Current Version
 
-v0.6.0（2026-02-28）— 80テスト完備
+v0.7.0（2026-09-04）— キャラプロファイル切り替え（`/switch`）

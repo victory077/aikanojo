@@ -2,10 +2,15 @@
 
 ChromaDB導入後も互換レイヤーとして残す。
 長期記憶（permanent）と短期記憶（recent）のKV保存を担当。
+キャラ切り替え後も混ざらないよう、ユーザー×キャラで保存する。
 """
+from __future__ import annotations
+
 import yaml
 from pathlib import Path
 from datetime import datetime
+
+from character_profile import DEFAULT_CHARACTER_ID
 
 MAX_PERMANENT_LENGTH = 300  # 長期記憶の最大文字数
 MAX_RECENT_LENGTH = 200    # 短期記憶の最大文字数
@@ -15,6 +20,13 @@ MAX_TOPICS = 10            # 中期記憶の最大件数
 DEFAULT_MEMORY_FILE = Path(__file__).parent.parent.parent / "data" / "user_memory.yaml"
 
 
+def _is_legacy_user_record(value: object) -> bool:
+    """旧形式 {permanent, recent, topics} かどうか"""
+    return isinstance(value, dict) and "permanent" in value and isinstance(
+        value.get("permanent"), str
+    )
+
+
 class YAMLMemoryStore:
     """YAMLベースの記憶ストレージ
 
@@ -22,19 +34,40 @@ class YAMLMemoryStore:
     ChromaDBと併用して、構造化データ（permanent/recent）の保存を担当。
     """
 
-    def __init__(self, memory_file: Path | None = None):
+    def __init__(
+        self,
+        memory_file: Path | None = None,
+        default_character_id: str = DEFAULT_CHARACTER_ID,
+    ):
         self._file = memory_file or DEFAULT_MEMORY_FILE
-        self._data: dict[str, dict] = self._load()
+        self.default_character_id = default_character_id
+        self._data: dict[str, dict] = self._normalize(self._load())
 
     def _load(self) -> dict:
         """YAMLファイルから記憶データを読み込む"""
         if self._file.exists():
             try:
                 with open(self._file, "r", encoding="utf-8") as f:
-                    return yaml.safe_load(f) or {}
-            except (yaml.YAMLError, IOError):
+                    data = yaml.safe_load(f) or {}
+                if isinstance(data, dict):
+                    return data
+            except (yaml.YAMLError, OSError):
                 return {}
         return {}
+
+    def _normalize(self, raw: dict) -> dict:
+        """旧形式 user_id → {permanent,...} を user_id → {character_id → {...}} に変換"""
+        normalized: dict[str, dict] = {}
+        for user_id, value in raw.items():
+            if _is_legacy_user_record(value):
+                normalized[str(user_id)] = {self.default_character_id: dict(value)}
+            elif isinstance(value, dict):
+                nested: dict[str, dict] = {}
+                for char_id, record in value.items():
+                    if isinstance(record, dict):
+                        nested[str(char_id)] = record
+                normalized[str(user_id)] = nested
+        return normalized
 
     def _save(self) -> None:
         """記憶データをYAMLファイルに保存する"""
@@ -42,54 +75,59 @@ class YAMLMemoryStore:
         with open(self._file, "w", encoding="utf-8") as f:
             yaml.dump(self._data, f, allow_unicode=True, default_flow_style=False)
 
-    def _ensure_user(self, user_id: str) -> dict:
-        """ユーザーのデータ構造を確保"""
+    def _ensure_record(self, user_id: str, character_id: str | None = None) -> dict:
+        """ユーザー×キャラのデータ構造を確保"""
         user_id = str(user_id)
+        character_id = str(character_id or self.default_character_id)
         if user_id not in self._data:
-            self._data[user_id] = {
+            self._data[user_id] = {}
+        if character_id not in self._data[user_id]:
+            self._data[user_id][character_id] = {
                 "permanent": "",
                 "topics": [],
-                "recent": ""
+                "recent": "",
             }
-        return self._data[user_id]
+        return self._data[user_id][character_id]
 
     # === 長期記憶(permanent) ===
-    def get_permanent(self, user_id: str) -> str:
+    def get_permanent(self, user_id: str, character_id: str | None = None) -> str:
         """長期記憶を取得(名前、好み、約束など)"""
-        user = self._ensure_user(user_id)
-        return user.get("permanent", "")
+        record = self._ensure_record(user_id, character_id)
+        return record.get("permanent", "")
 
-    def update_permanent(self, user_id: str, content: str) -> None:
+    def update_permanent(self, user_id: str, content: str, character_id: str | None = None) -> None:
         """長期記憶を更新"""
-        user = self._ensure_user(user_id)
+        record = self._ensure_record(user_id, character_id)
         if len(content) > MAX_PERMANENT_LENGTH:
             content = content[:MAX_PERMANENT_LENGTH]
-        user["permanent"] = content
+        record["permanent"] = content
         self._save()
 
     # === 短期記憶(recent) ===
-    def get_recent(self, user_id: str) -> str:
+    def get_recent(self, user_id: str, character_id: str | None = None) -> str:
         """短期記憶を取得(直近の会話要約)"""
-        user = self._ensure_user(user_id)
-        return user.get("recent", "")
+        record = self._ensure_record(user_id, character_id)
+        return record.get("recent", "")
 
-    def update_recent(self, user_id: str, content: str) -> None:
+    def update_recent(self, user_id: str, content: str, character_id: str | None = None) -> None:
         """短期記憶を更新"""
-        user = self._ensure_user(user_id)
+        record = self._ensure_record(user_id, character_id)
         if len(content) > MAX_RECENT_LENGTH:
             content = content[:MAX_RECENT_LENGTH]
-        user["recent"] = content
+        record["recent"] = content
         self._save()
 
     # === 中期記憶(topics) ===
-    def get_topics(self, user_id: str) -> list[str]:
+    def get_topics(self, user_id: str, character_id: str | None = None) -> list[str]:
         """全ての中期記憶を取得"""
-        user = self._ensure_user(user_id)
-        return user.get("topics", [])
+        record = self._ensure_record(user_id, character_id)
+        return record.get("topics", [])
 
-    def get_relevant_topics(self, user_id: str, message: str) -> list[str]:
+    def get_relevant_topics(
+        self, user_id: str, message: str, character_id: str | None = None
+    ) -> list[str]:
         """ユーザーの発言に関連する中期記憶を取得(キーワードマッチ)"""
-        topics = self.get_topics(user_id)
+        topics = self.get_topics(user_id, character_id)
         if not topics or not message:
             return []
 
@@ -105,10 +143,10 @@ class YAMLMemoryStore:
 
         return relevant[:3]
 
-    def add_topic(self, user_id: str, topic: str) -> None:
+    def add_topic(self, user_id: str, topic: str, character_id: str | None = None) -> None:
         """中期記憶にトピックを追加"""
-        user = self._ensure_user(user_id)
-        topics = user.get("topics", [])
+        record = self._ensure_record(user_id, character_id)
+        topics = record.get("topics", [])
 
         today = datetime.now().strftime("%Y-%m-%d")
         topic_with_date = f"{topic}|{today}"
@@ -116,7 +154,7 @@ class YAMLMemoryStore:
         topics = [t for t in topics if not t.startswith(topic.split("|")[0])]
         topics.insert(0, topic_with_date)
 
-        user["topics"] = topics[:MAX_TOPICS]
+        record["topics"] = topics[:MAX_TOPICS]
         self._save()
 
 

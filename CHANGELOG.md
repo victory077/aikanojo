@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.7.0] - 2026-09-04
+
+### Added
+
+- `/switch` コマンド — 保存済みキャラを再起動なしで切り替え（一覧・オートコンプリート・選択メニュー）
+- ユーザーごとの推し選択（`data/user_prefs.yaml`）
+- キャラ別の好感度・YAML記憶・ベクトル記憶（既存データは莉波へ自動移行）
+- `character_profile.py` — `config/character.yaml` と `config/character_<id>.yaml` の読み込み
+
+### Changed
+
+- `/change` は元の `character.yaml` を上書きせず、生成後に `/switch` またはボタンで切り替え
+- `/ask` と `/affinity` はユーザーが選択中の推しを使う
+
+---
+
 ## [0.6.0] - 2026-02-28
 
 ### Added

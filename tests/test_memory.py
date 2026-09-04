@@ -89,6 +89,21 @@ class TestYAMLMemoryStore:
         store2 = YAMLMemoryStore(test_file)
         assert store2.get_permanent("user1") == "テストデータ"
 
+    def test_migrates_legacy_and_isolates_characters(self, temp_dir):
+        """旧形式をデフォルトキャラへ移し、キャラ間は独立"""
+        import yaml
+
+        path = temp_dir / "legacy_memory.yaml"
+        path.write_text(
+            yaml.dump({"u1": {"permanent": "好: ほうじ茶", "recent": "直近", "topics": []}}, allow_unicode=True),
+            encoding="utf-8",
+        )
+        store = YAMLMemoryStore(path, default_character_id="rinami")
+        assert store.get_permanent("u1", "rinami") == "好: ほうじ茶"
+        store.update_permanent("u1", "好: ゲーム", "kana")
+        assert store.get_permanent("u1", "rinami") == "好: ほうじ茶"
+        assert store.get_permanent("u1", "kana") == "好: ゲーム"
+
 
 def _safe_rmtree(path: Path) -> None:
     """WindowsでChromaDBのファイルロックを回避しつつ削除"""
@@ -156,6 +171,20 @@ class TestChromaMemoryStore:
         formatted = store.format_for_prompt(results)
         assert formatted  # 空でないこと
         assert "テスト" in formatted
+
+    def test_character_isolation(self, store):
+        """キャラごとのベクトル記憶は分離される"""
+        store.add_conversation("user1", "莉波と寿司の話", "握りが好き", character_id="rinami")
+        store.add_conversation("user1", "花とゲームの話", "RPGが好き", character_id="kana")
+
+        rinami_hits = store.search("user1", "寿司", n_results=5, character_id="rinami")
+        kana_hits = store.search("user1", "ゲーム", n_results=5, character_id="kana")
+        assert any("寿司" in r["document"] for r in rinami_hits)
+        assert all("ゲーム" not in r["document"] for r in rinami_hits)
+        assert any("ゲーム" in r["document"] for r in kana_hits)
+        assert all("寿司" not in r["document"] for r in kana_hits)
+        assert store.get_conversation_count("user1", "rinami") == 1
+        assert store.get_conversation_count("user1", "kana") == 1
 
 
 class TestMemoryManager:
