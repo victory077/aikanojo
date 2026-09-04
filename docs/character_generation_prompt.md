@@ -7,7 +7,8 @@
 `＜作品名＞` と `＜キャラクター名＞` をお好きなキャラクターに置き換えてから、
 ChatGPT等の **Web検索可能なAI** に以下のコードブロック内をコピペしてください。
 
-生成されたYAMLを `config/character.yaml` として保存してください。
+生成されたYAMLを `config/character_<id>.yaml` として保存してください（例: `config/character_nezuko.yaml`）。
+`config/character.yaml`（莉波）は上書きせず、Discord の `/switch` で切り替えます。
 
 ```text
 以下のキャラクターの情報をWeb検索で収集し、Discord BOT用のキャラクター設定YAMLを生成してください。
@@ -146,7 +147,7 @@ affinity_config:
 ## ステップ2: greetings.yaml(挨拶テンプレート)
 
 ステップ1で生成した character.yaml の内容をAIに見せて、以下のプロンプトで挨拶文を生成してください。
-生成されたYAMLを `config/greetings.yaml` として保存してください。
+生成されたYAMLを `config/greetings_<id>.yaml` として保存してください（キャラYAMLと同じ id）。
 
 > ⚠️ **重要**: ステップ1の character.yaml をシステムプロンプトではなく、ユーザーメッセージとして渡してください。
 > AI が自分の生成したテキストを再学習コンテキストに入れると精度が低下します。

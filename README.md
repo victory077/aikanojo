@@ -5,10 +5,10 @@ Discord上でローカルLLM（LM Studio）を使ったAI彼女BOT。キャラ�
 ## 機能
 
 - **キャラクターロールプレイ**: YAML定義のキャラ設定に基づいて応答（断定形プロンプト + `<thought>`タグによる心理分析）
+- **推しの追加・切り替え**: `/change` でYAMLを生成し、`/switch` で再起動なしに切り替え（好感度・記憶はキャラごとに独立）
 - **セマンティック記憶**: ChromaDBベクトルDBで過去の会話を意味的に検索 + CRAG（妥当性評価）
 - **4層記憶システム**: 長期（名前・好み）/ 中期（トピック）/ 短期（直近要約）/ ベクトル記憶
 - **ユーザー別好感度**: 感情分析で-5〜+5変動、4段階レベルでプロンプトが動的変化
-- **キャラクター生成**: `/change`コマンドでLLMによるキャラYAML自動生成
 - **時間帯別挨拶**: 起動・停止時にキャラの口調で時間に応じたセリフ
 - **Discord向け出力整形**: Linterによる自動フォーマット
 
@@ -49,9 +49,11 @@ uv run src/bot/main.py
 
 | コマンド | 説明 |
 |----------|------|
-| `/ask <メッセージ>` | AIに話しかける |
-| `/affinity` | 自分の好感度を確認（ベクトル記憶数も表示） |
-| `/change <作品名> <キャラ名>` | LLMでキャラYAML + 挨拶を自動生成 |
+| `/ask <メッセージ>` | いまの推しに話しかける |
+| `/affinity` | いまの推しとの好感度を確認（ベクトル記憶数も表示） |
+| `/switch` | 登録キャラの一覧（メニューで切り替え） |
+| `/switch name:<id>` | 推しを切り替える |
+| `/change <作品名> <キャラ名>` | LLMでキャラYAML + 挨拶を自動生成（元ファイルは上書きしない） |
 | `/shutdown` | BOTを停止（管理者のみ） |
 
 ## プロジェクト構成
@@ -69,18 +71,22 @@ aikanojo/
 │   │   ├── chroma_store.py     # ChromaDBベクトル記憶
 │   │   ├── crag_evaluator.py   # CRAG（検索結果の妥当性評価）
 │   │   └── manager.py          # 統合記憶マネージャー
-│   ├── affinity.py             # 好感度管理
+│   ├── affinity.py             # 好感度管理（キャラ別に分離）
 │   ├── linter.py               # 出力整形
-│   └── character_prompt.py     # キャラYAML生成プロンプト
+│   ├── character_prompt.py     # キャラYAML生成プロンプト
+│   └── character_profile.py    # キャラ読み込み・ユーザーごとの選択
 ├── config/
-│   ├── character.yaml          # キャラクター設定
-│   ├── greetings.yaml          # 時間帯別挨拶テンプレート
+│   ├── character.yaml          # デフォルト（莉波）
+│   ├── greetings.yaml          # 莉波の挨拶
+│   ├── character_<id>.yaml     # /change で追加される推し
+│   ├── greetings_<id>.yaml     # 追加キャラの挨拶
 │   └── linter.yaml             # 整形ルール
 ├── data/                       # ユーザーデータ（自動生成）
 │   ├── user_affinity.yaml
 │   ├── user_memory.yaml
+│   ├── user_prefs.yaml         # ユーザーごとの推し選択
 │   └── chroma_db/              # ChromaDBベクトルデータ
-└── tests/                      # ユニットテスト（80件）
+└── tests/                      # ユニットテスト
 ```
 
 ## 技術スタック
@@ -105,11 +111,13 @@ uv run pytest
 uv run pytest tests/test_memory.py -v
 ```
 
-## キャラクターの追加方法
+## キャラクターの追加・切り替え
 
 1. BOT上で `/change <作品名> <キャラ名>` を実行（Web検索対応LLM推奨）
-2. または [`docs/character_generation_prompt.md`](docs/character_generation_prompt.md) のプロンプトをChatGPT等に貼り付け
-3. 生成されたYAMLを `config/character.yaml` と差し替えてBOT再起動
+2. または [`docs/character_generation_prompt.md`](docs/character_generation_prompt.md) のプロンプトをChatGPT等に貼り付け、`config/character_<id>.yaml` と `config/greetings_<id>.yaml` として保存
+3. `/switch` で一覧を見て切り替える（BOT再起動は不要。`/change` 後はすぐ `/switch` できる）
+
+好感度と記憶はキャラごとに分かれるので、莉波に戻しても会話は混ざりません。`config/character.yaml` は上書きしません。
 
 ## カスタマイズ
 
